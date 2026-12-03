@@ -1,6 +1,6 @@
-#include "aim_controller.h"
-#include "servos.h"
-#include "detection_filter.h"
+#include "aiming/aim_controller.h"
+#include "aiming/servos.h"
+#include "fire_detection/detection_filter.h"
 #include "settings.h"
 
 #include <algorithm>

@@ -1,4 +1,4 @@
-#include "pump.h"
+#include "aiming/pump.h"
 
 #include <lgpio.h>
 #include <stdexcept>

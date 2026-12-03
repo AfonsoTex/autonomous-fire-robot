@@ -1,4 +1,4 @@
-#include "detection_filter.h"
+#include "fire_detection/detection_filter.h"
 
 #include <algorithm>
 

@@ -1,11 +1,10 @@
-#include "camera.h"
-#include "inference.h"
-#include "video_server.h"
-#include "aim_controller.h"
-#include "servos.h"
-#include "pump.h"
-#include "detection_filter.h"
-#include "car_control.h"
+#include "camera/camera.h"
+#include "fire_detection/inference.h"
+#include "camera/video_server.h"
+#include "aiming/aim_controller.h"
+#include "aiming/servos.h"
+#include "aiming/pump.h"
+#include "fire_detection/detection_filter.h"
 #include <chrono>
 #include <stdexcept>
 
@@ -39,7 +38,7 @@ double currentTimeSeconds()
 }
 
 // Path to the trained model. Run the program from the folder that contains it.
-const std::string MODEL_PATH = "firenet.onnx";
+const std::string MODEL_PATH = "fire_detection/firenet.onnx";
 
 // Convert a raw model value into a probability between 0 and 1.
 float sigmoid(float value)
@@ -188,19 +187,6 @@ int main(int argc, char* argv[])
     std::signal(SIGINT, requestStop);
     std::signal(SIGTERM, requestStop);
 
-    // Keep the car stopped while starting the camera and model.
-    // The destructor also requests a stop on every early return below.
-    CarControl car;
-    if (aimEnabled) {
-        if (!car.initialize(currentTimeSeconds())) {
-            std::cerr << "Could not initialize the car movement permission output.\n";
-            return 1;
-        }
-        if (CAR_PERMISSION_GPIO < 0) {
-            std::cout << "Car GPIO is not configured (-1). Keep the car stationary; no permission signal is sent.\n";
-        }
-    }
-
     // 1. Open the camera.
     Camera camera;
 
@@ -261,8 +247,6 @@ int main(int argc, char* argv[])
     try {
         while (!stopRequested) {
 
-            // Do not use a frame whose capture began before the car settled.
-            const double frameCaptureStartedAt = currentTimeSeconds();
             // Capture a full-resolution RGB frame for inference and display.
             if (!camera.readFrame(frame)) {
                 std::cerr << "Could not read another camera frame." << std::endl;
@@ -287,7 +271,7 @@ int main(int argc, char* argv[])
             if (aimEnabled) {
                 const double now = currentTimeSeconds();
                 // Filter unreachable targets and new nearby post-spray detections
-                // before they can stop the car or become an aiming target.
+                // before they can become an aiming target.
                 // Keep the original model predictions visible in the video.
                 std::vector<Detection> availableDetections = aim.availableFlames(detections, now);
 
@@ -302,24 +286,18 @@ int main(int argc, char* argv[])
                 if (pumpPulsePending) {
                     aimingBusy = true;
                 }
-                if (!car.update(!availableDetections.empty(), aimingBusy, now)) {
-                    throw std::runtime_error("Could not update the car movement permission.");
-                }
-                if (car.isMovementAllowed()) {
+                // Aiming has finished: start the reflection-ignore window.
+                if (!aimingBusy && availableDetections.empty()) {
                     aim.movementPermitted(now);
                 }
 
-                // Stopping the car comes first. Only frames captured after settling
-                // may confirm the target and supply its initial Y.
                 // During the configured pulse, keep both servos still. A missed
                 // detection or small aiming error must not cut the pulse short.
                 // Video/inference continue; lgpio turns the pump off independently.
                 bool positionChanged = false;
                 aim.pumpRequested = false;
                 if (!pumpPulsePending) {
-                    if (car.readyToAim(frameCaptureStartedAt)) {
-                        positionChanged = aim.update(availableDetections, now);
-                    }
+                    positionChanged = aim.update(availableDetections, now);
                 }
 
                 // Keep the output off outside Hold, but never cancel an active
@@ -381,11 +359,6 @@ int main(int argc, char* argv[])
         exitCode = 1;
     }
 
-    // Stop the car before shutting down video and actuator outputs.
-    if (!car.stop()) {
-        std::cerr << "Could not clear the car movement permission.\n";
-        exitCode = 1;
-    }
     // Stop browser connections and release the camera.
     if (pumpEnabled) shutdownPump();
     if (aimEnabled) shutdownServos();

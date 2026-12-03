@@ -117,15 +117,6 @@ constexpr int MAX_PUMP_ATTEMPTS = 3;
 // Higher waits longer between attempts; lower retries sooner after the pulse ends.
 constexpr double PUMP_RETRY_COOLDOWN_SECONDS = 10.0;
 
-// CAR STOP / RESUME
-// More consecutive flame frames reduces isolated false stops but delays stopping.
-constexpr int CAR_FLAME_CONFIRM_FRAMES = 2;
-// Both clear-frame count and time must pass before moving again when aiming is ready.
-// Higher tolerates longer detection gaps; lower resumes sooner.
-constexpr int CAR_NO_FLAME_FRAMES = 5;
-constexpr double CAR_NO_FLAME_SECONDS = 1.0;
-// Higher gives the stopped car longer to settle before measuring the target.
-constexpr double CAR_SETTLE_SECONDS = 0.5;
 
 // REFLECTION FILTER: positions alone cannot reliably identify reflections.
 // Higher follows detections farther from the previous target; lower rejects larger jumps.
@@ -144,8 +135,6 @@ constexpr double IGNORED_FLAME_FORGET_SECONDS = 2.0;
 // Normal response settings, copied without changing the values above.
 // The C++ controllers use this preset. Python training is unaffected by fast mode.
 struct ResponseSettings {
-    int carFlameFrames = CAR_FLAME_CONFIRM_FRAMES;
-    double carSettleSeconds = CAR_SETTLE_SECONDS;
     int requiredDetections = REQUIRED_DETECTIONS;
     int aimSpeedLevel = AIM_SPEED_LEVEL;
     double moveSettleSeconds = MOVE_SETTLE_SECONDS;
@@ -155,17 +144,12 @@ struct ResponseSettings {
     int returnStepMicroseconds = 12;
     double homeSettleSeconds = HOME_SETTLE_SECONDS;
     double pumpRetrySeconds = PUMP_RETRY_COOLDOWN_SECONDS;
-    int clearFrames = CAR_NO_FLAME_FRAMES;
-    double clearSeconds = CAR_NO_FLAME_SECONDS;
 };
 
 inline constexpr ResponseSettings getResponseSettings(bool fastMode)
 {
     ResponseSettings response;
     if (fastMode) {
-        // Stop on the first accepted flame, then use a fresh frame after a short settling wait.
-        response.carFlameFrames = 1;
-        response.carSettleSeconds = 0.15;
         response.requiredDetections = 1;
         // Larger corrections with shorter waits; preserve the normal aiming deadband.
         response.aimSpeedLevel = 4;
@@ -179,8 +163,6 @@ inline constexpr ResponseSettings getResponseSettings(bool fastMode)
         response.homeSettleSeconds = 0.30;
         // Retry sooner only AFTER the full spray finishes; the attempt limit still applies.
         response.pumpRetrySeconds = 2.0;
-        response.clearFrames = 2;
-        response.clearSeconds = 0.30;
     }
     return response;
 }

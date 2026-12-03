@@ -1,4 +1,4 @@
-#include "video_server.h"
+#include "camera/video_server.h"
 
 #include <arpa/inet.h>
 #include <cerrno>
