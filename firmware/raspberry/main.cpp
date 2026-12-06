@@ -2,10 +2,10 @@
 #include "fire_detection/inference.h"
 #include "camera/video_server.h"
 #include "aiming/aim_controller.h"
-#include "aiming/servos.h"
+#include "pan-tilt/servos.h"
 #include "aiming/pump.h"
 #include "fire_detection/detection_filter.h"
-#include <chrono>
+#include "clock/clock.h" // currentTimeSeconds(), the same clock as the sensors
 #include <stdexcept>
 
 #include <opencv2/opencv.hpp>
@@ -28,13 +28,6 @@ volatile std::sig_atomic_t stopRequested = 0;
 void requestStop(int)
 {
     stopRequested = 1;
-}
-
-// Use one monotonic clock for aiming and cooldowns; system clock changes cannot affect it.
-double currentTimeSeconds()
-{
-    return std::chrono::duration<double>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 // Path to the trained model. Run the program from the folder that contains it.

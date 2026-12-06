@@ -1,3 +1,4 @@
+// The promise: what any LiDAR must give the rest of the program.
 #pragma once
 
 #include <vector>

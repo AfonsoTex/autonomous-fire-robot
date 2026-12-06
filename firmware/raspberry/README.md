@@ -23,8 +23,8 @@ After editing `settings.h`, copy it to the Raspberry Pi and rebuild. Values that
 **not** in `settings.h`:
 
 - The aim calibration table: `AIM_CALIBRATION` in `aiming/aim_controller.cpp`.
-- Pins: pump in `aiming/pump.h`, servos in `aiming/servos.h`.
-- Servo pulse limits in `aiming/servos.h`, HTTP port and model path in `main.cpp`.
+- Pins: pump in `aiming/pump.h`, servos in `pan-tilt/servos.h`.
+- Servo pulse limits in `pan-tilt/servos.h`, HTTP port and model path in `main.cpp`.
 - Home pulses and directions: command-line arguments.
 
 ## How to read the files
@@ -45,9 +45,18 @@ connects these parts into one program.
 | `fire_detection/detection_filter.h` / `.cpp` | Removes overlapping duplicate boxes (NMS) using `NMS_IOU_THRESHOLD`, matching the Python evaluation. |
 | `fire_detection/firenet.onnx` | The exported network. Must match the input/output layout in `inference.cpp`. |
 | `aiming/aim_controller.h` / `.cpp` | Selects and confirms a target, moves the servos towards the calibrated aim point, decides when to request water, returns home, and filters reflections after spraying. Contains the calibration table. |
-| `aiming/servos.h` / `.cpp` | Hardware PWM for pan (GPIO18) and tilt (GPIO19) through `/sys/class/pwm/pwmchip1`, 20 ms period, 1000–2000 µs pulses. |
+| `pan-tilt/servos.h` / `.cpp` | Hardware PWM for pan (GPIO18) and tilt (GPIO19) through `/sys/class/pwm/pwmchip1`, 20 ms period, 1000–2000 µs pulses. |
 | `aiming/pump.h` / `.cpp` | Timed pump pulses on BCM GPIO17 with `lgpio`. The pulse is timed by the library, so it does not block video. |
 | `lidar/lidar.h` | What every LiDAR must give the program: one full turn with angles in radians and distances in metres. Not used by `main.cpp` yet. |
+| `lidar/rplidar_c1.h` / `.cpp` | Translator for the RPLIDAR C1, using Slamtec's library: starts it, reads one turn at a time and stops it. |
+| `clock/clock.h` / `.cpp` | One clock for the whole robot, so LiDAR, IMU and encoder times can be compared. |
+| `imu/imu.h` | What every IMU must give: acceleration in m/s² and turning in rad/s, in the car's axes (x front, y right, z down). |
+| `imu/mpu6050.h` / `.cpp` | Translator for the MPU6050 over I2C (0x68 chassis, 0x69 tower). Measures the gyro offset at start, so the car must stand still. |
+| `encoders/encoders.h` | What every encoder reader must give: the count of each of the 4 wheels, growing when going forward. |
+| `encoders/gpio_encoders.h` / `.cpp` | Translator that counts the encoder pulses with the Pi's own pins (lgpio). A PIO translator can replace it later. |
+| `motors/l293d.h` / `.cpp` | Translator for the two L293D chips: power from -1 to 1 for each side. The power goes to the enables as hardware PWM (sysfs files), the direction to the inputs as HIGH/LOW. |
+| `motors/motor_logic.h` / `.cpp` | Keeps each side at the speed the navigation asks for, using the encoders. If a wheel stays stopped while powered, the power first goes up; after 0.5 s that side stops, so the L293D does not burn. |
+| `hardware_test.cpp` | Separate test program for the IMU, the encoders and the motors (see below). |
 
 ## Image flow
 
@@ -59,6 +68,45 @@ Camera → 640×480 RGB (orientation corrected)
 
 Closing the browser does not stop inference.
 
+## LiDAR port
+
+The C1 talks to the Pi through two wires, one to send and one to receive.
+On the Pi, those wires go to pins 8 and 10.
+But the Pi 5 comes with those two pins switched off, like a socket with no power.
+So one line in a Pi settings file switches them on: `dtparam=uart0=on` at the end of `/boot/firmware/config.txt`.
+
+Linux can also use those pins as a console, to log in through wires.
+If it did, it would write text to the C1 and steal its bytes.
+So `console=serial0,115200` is removed from `/boot/firmware/cmdline.txt`.
+
+After a reboot, Linux gives those pins a name: `/dev/ttyAMA0` (check with `ls -l /dev/ttyAMA0`).
+That name is the one the code uses to talk to the C1.
+
+The Pi 5 has two serial ports: pins 8 and 10 (`ttyAMA0`) and a small debug connector on the board (`ttyAMA10`).
+`/dev/serial0` is not a port: it is a shortcut, a name that points to one of them, like a shortcut on the desktop.
+On the Pi 5, that shortcut points to the debug connector, not to the pins.
+So the code does not use it, and uses the real name of the pins, `/dev/ttyAMA0`.
+
+While testing with the USB board from the C1 kit, the port is `/dev/ttyUSB0` instead.
+The board has a chip that turns USB into a serial port, and Linux names it by itself: the first serial port that comes through USB.
+
+The C1's motor is driven with PWM, but inside: the C1's own chip makes that PWM.
+So no PWM wire comes out to the Pi, and none of our pins has to be set up as PWM for the LiDAR. The 4 wires are only 5 V, GND, TX and RX.
+
+The C1 always talks in serial: the USB board only translated that serial into USB, which is why Linux called it `ttyUSB0`.
+With the wires going straight to the pins, the board is taken out of the middle and the Pi receives the serial just as the C1 sends it.
+
+## Opening the pins (lgGpiochipOpen)
+
+To put a pin HIGH or LOW, the program talks to the chip that controls the pins.
+For Linux, that chip is a file: `/dev/gpiochip0`. The 0 says which chip; on the Pi 5, the 40 pins are chip 0.
+`lgGpiochipOpen(0)` opens that file.
+
+Opening a file by its name is work for Linux: it has to find it and check we have permission.
+If we used the 0 in every `lgGpioWrite`, Linux would do that work every time we touch a pin.
+So it opens it once and returns a number that already points to the open file, like a shortcut.
+The code keeps that number in `gpioHandle` and gives it to every lgpio function after that.
+
 ## Build on the Raspberry Pi
 
 Requirements: a C++17 compiler, OpenCV with GStreamer support, libcamera's
@@ -66,12 +114,29 @@ GStreamer source, ONNX Runtime, and the lgpio development files. Set `ORT` to th
 ONNX Runtime folder (containing `include/` and `lib/`) and run from this folder:
 
 ```bash
-g++ -std=c++17 -O2 -pthread main.cpp camera/*.cpp fire_detection/*.cpp aiming/*.cpp \
+g++ -std=c++17 -O2 -pthread main.cpp clock/*.cpp camera/*.cpp fire_detection/*.cpp aiming/*.cpp pan-tilt/*.cpp \
   -I. -I"$ORT/include" \
   -L"$ORT/lib" -Wl,-rpath,"$ORT/lib" \
   $(pkg-config --cflags --libs opencv4) \
   -lonnxruntime -llgpio -o firenet
 ```
+
+## Hardware test
+
+Tests the IMU, the encoders and the motors on their own, without the camera or the model:
+
+```bash
+g++ -std=c++17 -O2 -pthread hardware_test.cpp clock/*.cpp imu/*.cpp encoders/*.cpp motors/*.cpp \
+  -I. -llgpio -o hardware_test
+./hardware_test imu        # keep the car still for the first second
+./hardware_test encoders   # turn the wheels by hand
+./hardware_test motors     # wheels in the air
+```
+
+The IMU needs I2C switched on: `sudo raspi-config nonint do_i2c 0`.
+
+The motor power uses the Pi's PWM hardware, like the servos, through `/sys/class/pwm/pwmchip1` (channel 0 = GPIO12, left; channel 1 = GPIO13, right).
+GPIO12 and GPIO13 start as normal pins, so they must be switched to PWM first: `pinctrl set 12 a0` and `pinctrl set 13 a0` (lasts until reboot; not yet tested on this Pi).
 
 ## Run
 
